@@ -1,0 +1,5 @@
+{
+  "class_id": "saturday",
+  "sheets": [{"sheet_id": "A", "width": 40}, {"sheet_id": "B", "width": 40}],
+  "draft": {"revision_id": "r1", "red": 8, "blue": 12}
+}

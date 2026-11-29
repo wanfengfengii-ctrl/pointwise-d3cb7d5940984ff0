@@ -1,0 +1,11 @@
+{
+  "class_id": "saturday",
+  "width": 40,
+  "sheets": ["A", "B"],
+  "initial_revision": "r1",
+  "publication": {"revision_id": "r2", "red": 10, "blue": 15},
+  "expected": {
+    "A": {"red": ["follow", 10, "r2"], "blue": ["pin", 12, "r1"]},
+    "B": {"red": ["follow", 10, "r2"], "blue": ["follow", 15, "r2"]}
+  }
+}
