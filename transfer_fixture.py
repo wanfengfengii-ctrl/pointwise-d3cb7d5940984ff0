@@ -180,5 +180,94 @@ def check_v1_transport():
         print(json.dumps({'first_receipt': receipt['receipt_id'], 'proof': summarize(readback)}, ensure_ascii=False))
 
 
+def _view(day, station, issue, side=None):
+    query = {'class_id': 'saturday', 'issue_id': issue}
+    if side is not None:
+        query['side'] = side
+    return day.html(station, '/view', query=query)
+
+
+def _pending_rows(page):
+    return [(int(key.split('-')[1]), row.get('data-color'), row.get('data-kind'))
+            for key, row in page.nodes.items() if key.startswith('pending-')]
+
+
+def check_transfer_arrivals():
+    """The two arrival orders for a paper handed over while its first batch is uncertain."""
+    report = {}
+    for intake_first in (True, False):
+        with BenchPair() as day:
+            scope = {'class_id': 'saturday', 'sheet_id': 'A'}
+            day.api('/seed', body={'sample': 'class'})
+            issue = day.html('old', '/issue', fields={**scope, 'width': 40}).nodes['issued']['data-issue']
+            back = _view(day, 'old', issue, 'back')
+            first = day.submit('old', back, 'action-blue', choice='pin')
+            day.links['old'].arm('POST', '/handoff', 'hold')
+            day.submit('old', first, 'handoff', status=503)
+            wire = day.links['old'].take_held()
+            receipt = day.deliver(wire) if intake_first else None
+            day.submit('old', day.submit('old', first, 'turn'), 'action-blue', choice='pin')
+            day.api('/publish', body={'class_id': 'saturday', 'revision_id': 'r2', 'red': 10, 'blue': 15})
+            day.links['old'].arm('POST', '/transfer', 'hold')
+            day.html('old', '/transfer', fields={**scope, 'issue_id': issue, 'from_station': 'old',
+                                                 'to_station': 'next', 'side': 'back'}, status=503)
+            record = day.deliver(day.links['old'].take_held())
+            if intake_first:
+                fresh = day.submit('old', _view(day, 'old', issue), 'handoff')
+                assert fresh.nodes['receipt']['data-receipt'] == receipt['receipt_id']
+            else:
+                day.deliver(wire, status=400)
+                day.api('/receipt', query={'batch_id': json.loads(wire.body)['batch_id']}, status=404)
+            day.stop('old')
+            day.reopen('desk')
+            day.reopen('next')
+            taken = day.html('next', '/takeover', query={'transfer_id': record['transfer_id']})
+            assert taken.nodes['takeover']['data-issue'] == issue
+            shown = _view(day, 'next', issue)
+            assert _pending_rows(shown) == ([(2, 'blue', 'pin')] if intake_first
+                                            else [(1, 'blue', 'pin'), (2, 'blue', 'pin')])
+            assert shown.positions('blue') == (12, 28)
+            assert (day.api('/formal', query=scope)['colors']['blue']['mode']
+                    == ('pin' if intake_first else 'unhandled'))
+            accepted = day.submit('next', day.submit('next', shown, 'action-red', choice='follow'), 'handoff')
+            proof = day.api('/seal', body=scope)
+            readback = summarize(day.api('/read', query={'proof_id': proof['proof_id']}))
+            assert readback == {'red': ['follow', 10, 'r2'], 'blue': ['pin', 12, 'r1']}
+            assert day.api('/transfer', query={'transfer_id': record['transfer_id']}) == record
+            report[intake_first] = {'transfer': record['transfer_id'],
+                                    'first_receipt': (receipt or {}).get('receipt_id'),
+                                    'pending': _pending_rows(shown), 'proof': readback}
+    return report
+
+
+def check_lost_transfer_reply():
+    """The hand-off reply is lost and the giving station is stopped; the desk still holds the record."""
+    with BenchPair() as day:
+        scope = {'class_id': 'saturday', 'sheet_id': 'A'}
+        day.api('/seed', body={'sample': 'class'})
+        issue = day.html('old', '/issue', fields={**scope, 'width': 40}).nodes['issued']['data-issue']
+        day.submit('old', _view(day, 'old', issue, 'back'), 'action-blue', choice='pin')
+        day.api('/publish', body={'class_id': 'saturday', 'revision_id': 'r2', 'red': 10, 'blue': 15})
+        day.links['old'].arm('POST', '/transfer', 'lose_reply')
+        day.html('old', '/transfer', fields={**scope, 'issue_id': issue, 'from_station': 'old',
+                                             'to_station': 'next', 'side': 'back'}, status=503)
+        record = day.api('/transfer', query={'transfer_id': 'transfer-1'})
+        day.stop('old')
+        day.reopen('desk')
+        day.reopen('next')
+        taken = day.html('next', '/takeover', query={'transfer_id': record['transfer_id']})
+        assert taken.nodes['takeover']['data-issue'] == issue
+        shown = _view(day, 'next', issue)
+        assert shown.nodes['sample']['data-pending'] == '1' and shown.positions('blue') == (12, 28)
+        accepted = day.submit('next', day.submit('next', shown, 'action-red', choice='follow'), 'handoff')
+        proof = day.api('/seal', body=scope)
+        readback = summarize(day.api('/read', query={'proof_id': proof['proof_id']}))
+        assert readback == {'red': ['follow', 10, 'r2'], 'blue': ['pin', 12, 'r1']}
+        day.html('next', '/takeover', query={'transfer_id': record['transfer_id']})
+        return {'transfer': record['transfer_id'], 'proof': readback}
+
+
 if __name__ == '__main__':
     check_v1_transport()
+    print(json.dumps(check_transfer_arrivals(), ensure_ascii=False))
+    print(json.dumps(check_lost_transfer_reply(), ensure_ascii=False))

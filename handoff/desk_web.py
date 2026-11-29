@@ -1,5 +1,6 @@
 import argparse
 from http.server import ThreadingHTTPServer
+import json
 
 from design.drafts import COLORS, integer, label, parse_draft
 from design.publish import preview_revision, publish_revision
@@ -8,6 +9,7 @@ from design.seed import install_class_seed, load_class_seed
 from handoff.admission import accept_batch, formal_result
 from handoff.bindings import init_bindings
 from handoff.receipts import find_receipt, init_receipts
+from handoff.transfers import create_transfer, find_transfer, init_transfers
 from paper.intake import check_issue_scope
 from paper.issue import init_issues, issue_material, issue_sample, load_issue
 from paper.sheets import init_sheets, register_sheet
@@ -38,7 +40,18 @@ def _home():
                 + form('formal', '/formal', '核对正式结果', [CLASS, SHEET], method='get')
                 + form('receipt', '/receipt', '查原批回执', [('batch_id', '批次号')], method='get')
                 + form('seal', '/seal', '签样', [CLASS, SHEET])
-                + form('read', '/read', '按号查件', [('proof_id', '签样号')], method='get') + '</section>')
+                + form('read', '/read', '按号查件', [('proof_id', '签样号')], method='get')
+                + '</section><section><h2>实纸接班</h2>'
+                '<form id="transfer" method="post" action="/transfer">'
+                '<label>班次 <input name="class_id"></label>'
+                '<label>原纸号 <input name="sheet_id"></label>'
+                '<label>领取号 <input name="issue_id"></label>'
+                '<label>交出工位 <input name="from_station"></label>'
+                '<label>接班工位 <input name="to_station"></label>'
+                '<label>纸面 <input name="side" value="front"></label>'
+                '<button>登记交接</button></form>'
+                + form('find-transfer', '/transfer', '按交接号查询', [('transfer_id', '交接号')], method='get')
+                + '</section>')
 
 
 def _draft_rows(draft, differences):
@@ -64,7 +77,33 @@ def _render_formal(formal):
             '<tbody>' + ''.join(rows) + '</tbody></table>')
 
 
+def _render_transfer(transfer):
+    material = transfer['material']
+    formal = transfer['formal']
+    rows = []
+    if formal:
+        for color in COLORS:
+            binding = formal['colors'][color]
+            rows.append(f'<tr><th>{COLOR_LABELS[color]}</th><td>{millimetres(binding["paper_mm"])}</td>'
+                        f'<td>{MODE_LABELS[binding["mode"]]}</td><td>{esc(binding["source_revision"])}</td></tr>')
+    operations = ''.join(f'<li>{operation["seq"]} {COLOR_LABELS[operation["color"]]} '
+                         f'{MODE_LABELS[operation["kind"]]} {millimetres(operation["paper_mm"])}</li>'
+                         for operation in transfer['operations'])
+    return (f'<section id="transfer" data-transfer="{esc(transfer["transfer_id"])}">'
+            f'<h2>交接 {esc(transfer["transfer_id"])}</h2>'
+            f'<p>班次 {esc(transfer["class_id"])}　原纸 {esc(transfer["sheet_id"])}　'
+            f'领取 {esc(transfer["issue_id"])}　纸面 {"正面" if transfer["side"] == "front" else "反面"}</p>'
+            f'<p>交出工位 {esc(transfer["from_station"])}　接班工位 {esc(transfer["to_station"])}　'
+            f'已受理至第 {transfer["acknowledged"]} 项</p>'
+            f'<p>交换所见稿 {esc(material["revision"]["revision_id"])}</p>'
+            '<table><thead><tr><th>色版</th><th>纸坐标</th><th>依据</th><th>来源稿</th></tr></thead>'
+            '<tbody>' + ''.join(rows) + '</tbody></table>'
+            f'<p>按原序未受理操作：</p><ul>{operations or "<li>无</li>"}</ul></section>')
+
+
 def render_desk_result(route, result):
+    if route == '/transfer':
+        return page('实纸交接', _render_transfer(result))
     if route in ('/read', '/seal') and 'proof_id' in result:
         return render_proof(result)
     if route == '/seal':
@@ -113,6 +152,11 @@ def _read(db, route, fields):
         if receipt is None:
             raise LookupError('找不到该批原执')
         return receipt.payload()
+    if route == '/transfer':
+        transfer = find_transfer(db, fields.get('transfer_id'))
+        if transfer is None:
+            raise LookupError('找不到该交接号')
+        return transfer
     raise LookupError('带班台没有该查询入口')
 
 
@@ -135,6 +179,8 @@ def _post(db, route, fields):
         return issue_material(db, issue)
     if route == '/handoff':
         return accept_batch(db, fields)
+    if route == '/transfer':
+        return create_transfer(db, fields)
     if route == '/seal':
         return seal_proof(db, class_id, sheet_id)
     raise LookupError('带班台没有该办理入口')
@@ -142,7 +188,8 @@ def _post(db, route, fields):
 
 def make_desk_handler(db_path):
     with database(db_path) as db:
-        for initialize in (init_sheets, init_revisions, init_issues, init_bindings, init_receipts, init_proof_archive):
+        for initialize in (init_sheets, init_revisions, init_issues, init_bindings, init_receipts,
+                           init_transfers, init_proof_archive):
             initialize(db)
 
     class DeskHandler(FormHandler):

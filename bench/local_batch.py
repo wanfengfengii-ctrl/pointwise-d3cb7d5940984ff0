@@ -19,7 +19,7 @@ def pending_actions(db, issue_id):
     return load_action_log(db, issue_id, after=state['acknowledged'])
 
 
-def prepare_handoff(db, issue_id):
+def prepare_handoff(db, issue_id, station_id):
     existing = db.execute('SELECT payload FROM station_batches WHERE issue_id=? AND receipt IS NULL '
                           'ORDER BY first_seq LIMIT 1', (issue_id,)).fetchone()
     if existing:
@@ -28,11 +28,15 @@ def prepare_handoff(db, issue_id):
     if not actions:
         return None
     material = read_issue_snapshot(db, issue_id)
+    state = load_open_sample(db, issue_id)
+    handoff = (state or {}).get('handoff')
     first, last = actions[0]['seq'], actions[-1]['seq']
     payload = {
         'class_id': material['class_id'], 'sheet_id': material['sheet_id'], 'issue_id': issue_id,
-        'batch_id': f'batch-{issue_id}-{first}', 'operations': actions,
+        'batch_id': f'batch-{issue_id}-{first}', 'station': station_id, 'operations': actions,
     }
+    if handoff:
+        payload['transfer_id'] = handoff['transfer_id']
     db.execute('INSERT INTO station_batches VALUES (?, ?, ?, ?, ?, NULL)',
                (payload['batch_id'], issue_id, first, last, json.dumps(payload, ensure_ascii=False)))
     return payload

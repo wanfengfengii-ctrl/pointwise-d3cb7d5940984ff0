@@ -46,7 +46,7 @@ def main():
             args.host, make_desk_handler(args.data_dir / 'desk.sqlite3')))
         links = {'带班台': desk}
         for name, label in (('old', '甲工位'), ('next', '乙工位')):
-            station = make_station_handler(args.data_dir / f'{name}.sqlite3', desk)
+            station = make_station_handler(args.data_dir / f'{name}.sqlite3', desk, name)
             links[label] = active.enter_context(serve_background(args.host, station))
         with ThreadingHTTPServer((args.host, args.port), make_home(links)) as server:
             try:

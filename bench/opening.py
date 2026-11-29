@@ -66,6 +66,9 @@ def project_sample(db, issue_id, class_id):
         'class_id': class_id, 'sheet_id': material['sheet_id'], 'issue_id': issue_id, 'width': width,
         'side': side, 'version': state['version'], 'revision_id': draft['revision_id'],
         'colors': colors, 'formal': formal, 'pending_count': len(pending),
+        'handoff': state.get('handoff'),
+        'pending_views': [{'seq': action['seq'], 'color': action['color'], 'kind': action['kind'],
+                           'paper_mm': action['paper_mm'], **action['view']} for action in pending],
     }
 
 

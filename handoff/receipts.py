@@ -59,6 +59,12 @@ def accepted_operations(db, issue_id):
             for operation in json.loads(request)['operations']}
 
 
+def first_accepted_issue(db, class_id, sheet_id):
+    row = db.execute('SELECT issue_id FROM receipts WHERE class_id=? AND sheet_id=? '
+                     'ORDER BY number LIMIT 1', (class_id, sheet_id)).fetchone()
+    return row[0] if row else None
+
+
 def save_receipt(db, batch, formal):
     request = canonical(batch)
     cursor = db.execute('INSERT INTO receipts (batch_id, class_id, sheet_id, issue_id, request, formal) '

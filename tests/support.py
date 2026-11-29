@@ -184,7 +184,8 @@ class Workday:
 
     def restart_station(self):
         self.station_server.close()
-        self.station = self.station_server.enter_context(run_server(make_station_handler(self.station_db, self.relay)))
+        self.station = self.station_server.enter_context(
+            run_server(make_station_handler(self.station_db, self.relay, 'old')))
 
     def api(self, path, *, query=None, body=None, status=200):
         return expect(status, request(self.desk, path, query=query, body=body, want_json=True))

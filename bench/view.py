@@ -41,6 +41,31 @@ def render_handoff_receipt(receipt):
             f'　原纸 {esc(formal["sheet_id"])}</p><ul>{rows}</ul></section>')
 
 
+def _render_handoff(sample):
+    handoff = sample['handoff']
+    if not handoff:
+        return ''
+    return (f'<p>本张纸由 {esc(handoff["from_station"])} 交接给 {esc(handoff["to_station"])}，'
+            f'交接号 {esc(handoff["transfer_id"])}。</p>')
+
+
+def _render_pending_views(sample):
+    actions = sample['pending_views']
+    if not actions:
+        return '<p>没有待交操作。</p>'
+    rows = ''.join(f'<tr id="pending-{item["seq"]}" data-color="{esc(item["color"])}" '
+                   f'data-kind="{esc(item["kind"])}" data-paper-mm="{esc(item["paper_mm"])}" '
+                   f'data-view-mm="{esc(item["view_mm"])}" data-source="{esc(item["source_revision"])}" '
+                   f'data-revision="{esc(item["revision_id"])}" data-side="{esc(item["side"])}">'
+                   f'<td>{item["seq"]}</td>'
+                   f'<td>{COLOR_LABELS[item["color"]]}</td>'
+                   f'<td>{MODE_LABELS[item["kind"]]}</td><td>{millimetres(item["paper_mm"])}</td>'
+                   f'<td>{millimetres(item["view_mm"])}</td><td>{"正面" if item["side"] == "front" else "反面"}</td>'
+                   f'<td>{esc(item["source_revision"])}</td></tr>' for item in actions)
+    return ('<table><thead><tr><th>序</th><th>色版</th><th>动作</th><th>纸坐标</th><th>当时所见</th>'
+            '<th>纸面</th><th>来源稿</th></tr></thead><tbody>' + rows + '</tbody></table>')
+
+
 def render_sample(sample, *, receipt=None, notice=None):
     scope = scope_fields(sample)
     side = sample['side']
@@ -49,7 +74,8 @@ def render_sample(sample, *, receipt=None, notice=None):
     body = [f'<section id="sample" data-issue="{esc(sample["issue_id"])}" data-side="{side}" '
             f'data-pending="{sample["pending_count"]}" data-revision="{esc(sample["revision_id"])}">'
             f'<p>班次 {esc(sample["class_id"])}　原纸 {esc(sample["sheet_id"])}　纸宽 {sample["width"]} mm　'
-            f'{face}　校样稿 {esc(sample["revision_id"])}　待交 {sample["pending_count"]} 项</p>']
+            f'{face}　校样稿 {esc(sample["revision_id"])}　待交 {sample["pending_count"]} 项</p>'
+            + _render_handoff(sample)]
     if notice:
         body.append(f'<p role="alert">{esc(notice)}</p>')
     body.append(f'<form id="turn" method="post" action="/side">{hidden({**scope, "side": target})}'
@@ -66,6 +92,12 @@ def render_sample(sample, *, receipt=None, notice=None):
     for route, name in (('handoff', '回交或复领本地原执'), ('refresh', '联机核对正式结果')):
         body.append(f'<form id="{route}" method="post" action="/{route}">{hidden(scope)}'
                     f'<button>{name}</button></form>')
+    body.append(f'<form id="transfer" method="post" action="/transfer">'
+                f'{hidden({**scope, "side": side})}'
+                '<label>接班工位 <input name="to_station"></label>'
+                '<button>交出实纸</button></form>')
+    body.append('</section><section><h2>按原序待交操作</h2>')
+    body.append(_render_pending_views(sample))
     body.append('</section><section><h2>已接收的正式结果</h2>')
     formal = sample['formal']
     if formal:
